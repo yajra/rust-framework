@@ -90,6 +90,20 @@ pub use serde::Serialize as __Serialize;
 #[doc(hidden)]
 pub use serde::de::DeserializeOwned as __DeserializeOwned;
 
+/// Framework-only helpers on [`custom::Drivers`]. The facade keeps this trait private.
+#[cfg(feature = "database-custom")]
+pub trait DriversInternals {
+    /// Share the application's registry before other providers register.
+    fn attach(&mut self, manager: &DatabaseManager);
+
+    /// Publish the completed set of factories after all providers have registered.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for invalid registrations or unsupported connection settings.
+    fn register(self, config: &DatabaseConfig) -> std::result::Result<(), String>;
+}
+
 /// The SQL dialect a connection uses.
 ///
 /// MySQL and MariaDB share a wire protocol, but each accepts statements the other rejects, so

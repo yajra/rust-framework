@@ -60,6 +60,8 @@ use crate::view::{ViewConfig, ViewConfigInternals as _};
 use laravel_cache::cache::DriversInternals as _;
 #[doc(inline)]
 pub use laravel_core::foundation::Host;
+#[cfg(feature = "database-custom")]
+use laravel_database::db::DriversInternals as _;
 use laravel_feature::feature::DriversInternals as _;
 use laravel_http::auth::AuthConfigInternals as _;
 use laravel_http::session::DriversInternals as _;

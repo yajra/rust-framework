@@ -5,6 +5,8 @@ use crate::Result;
 use crate::container::ContainerInternals as _;
 use crate::container::Registrar;
 use crate::foundation::ServiceProvider;
+#[cfg(feature = "database-custom")]
+use laravel_database::db::DriversInternals as _;
 
 pub(crate) struct DatabaseServiceProvider;
 

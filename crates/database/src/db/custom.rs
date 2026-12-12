@@ -214,16 +214,14 @@ impl Drivers {
         });
         self
     }
+}
 
-    /// Share the application's registry before other providers register.
-    #[doc(hidden)]
-    pub fn attach(&mut self, manager: &DatabaseManager) {
+impl super::DriversInternals for Drivers {
+    fn attach(&mut self, manager: &DatabaseManager) {
         self.registry = manager.drivers.clone();
     }
 
-    /// Publish the completed set of factories after all providers have registered.
-    #[doc(hidden)]
-    pub fn register(self, config: &Database) -> Result<(), String> {
+    fn register(self, config: &Database) -> Result<(), String> {
         if let Some(error) = self.error {
             return Err(error);
         }
