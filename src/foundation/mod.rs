@@ -1064,6 +1064,10 @@ fn register(
     for register in registrations {
         register(&mut registrar, config);
     }
+    #[cfg(feature = "database-custom")]
+    std::mem::take(&mut registrar.database)
+        .register(&config.database)
+        .map_err(StartupError::Database)?;
     registrar.bind_builders();
     if !registrar.services.conflicts.is_empty() {
         return Err(StartupError::Services(std::mem::take(
@@ -1352,6 +1356,10 @@ pub enum StartupError {
     /// The configured search engine names a driver that isn't registered.
     #[error("the application's search engine is invalid: {0}")]
     Search(String),
+    /// A package supplied an invalid driver or a connection has no registered driver.
+    #[cfg(feature = "database-custom")]
+    #[error("the application's database is invalid: {0}")]
+    Database(String),
     /// The default queue connection isn't defined, a connection is invalid, or two jobs share a name.
     #[error("the application's queue is invalid: {0}")]
     Queue(String),

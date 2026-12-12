@@ -578,8 +578,7 @@ pub(crate) mod database {
     pub(crate) fn compares_vectors<M: Searchable>(base: &Builder<M>, what: &str) -> Result<()> {
         let database = match base.driver()? {
             Driver::Postgres | Driver::MariaDb => return Ok(()),
-            Driver::MySql => "MySQL",
-            Driver::Sqlite => "SQLite",
+            driver => driver,
         };
 
         Err(crate::error::fail(format!(

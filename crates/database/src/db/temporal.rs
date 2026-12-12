@@ -13,6 +13,7 @@ pub(crate) fn truncate_timestamp(value: Timestamp, precision: u8) -> Timestamp {
 
 /// Nanoseconds of a second, truncated to `precision` digits. Databases round a fraction to a column's
 /// precision, so a bind with more digits could be stored later than it is.
+#[cfg(feature = "database-builtin")]
 pub(crate) const fn truncated(nanos: u32, precision: u8) -> u32 {
     nanos - nanos % step(precision)
 }

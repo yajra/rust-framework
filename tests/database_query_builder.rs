@@ -1066,6 +1066,8 @@ async fn custom_column_types() -> laravel::Result<()> {
 async fn create_tables() -> laravel::Result<()> {
     let connection = db::default_connection()?;
     let (id, json, timestamp) = match connection.driver() {
+        #[cfg(feature = "database-custom")]
+        Driver::Custom(_) => unreachable!("this test uses the built-in drivers"),
         Driver::Postgres => ("BIGSERIAL PRIMARY KEY", "JSONB", "TIMESTAMP(0) WITHOUT TIME ZONE"),
         Driver::MySql | Driver::MariaDb => ("BIGINT AUTO_INCREMENT PRIMARY KEY", "JSON", "TIMESTAMP"),
         Driver::Sqlite => ("INTEGER PRIMARY KEY AUTOINCREMENT", "TEXT", "DATETIME"),
@@ -2153,6 +2155,8 @@ async fn full_text_search() -> laravel::Result<()> {
     let connection = db::default_connection()?;
     connection.query("DROP TABLE IF EXISTS qb_articles").statement().await?;
     let create = match connection.driver() {
+        #[cfg(feature = "database-custom")]
+        Driver::Custom(_) => unreachable!("this test uses the built-in drivers"),
         Driver::Postgres => "CREATE TABLE qb_articles (id BIGSERIAL PRIMARY KEY, title TEXT NOT NULL, body TEXT)",
         Driver::MySql | Driver::MariaDb => {
             "CREATE TABLE qb_articles (id BIGINT AUTO_INCREMENT PRIMARY KEY, title VARCHAR(255) NOT NULL, body TEXT, FULLTEXT (title, body)) ENGINE = InnoDB"

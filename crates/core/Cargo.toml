@@ -18,6 +18,7 @@ doc = false
 
 [features]
 database = []
+database-custom = ["database"]
 database-mysql = ["database"]
 database-postgres = ["database"]
 database-sqlite = ["database"]

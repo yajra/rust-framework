@@ -16,7 +16,7 @@ use crate::Result;
 use crate::db::builder::{Fragment, Parameters, render, search_language, sql_name};
 use crate::db::identifier::{TableName, quote};
 use crate::db::literal::escape;
-use crate::db::{Condition, Driver, Expr, Literal, Value};
+use crate::db::{Condition, Dialect as Driver, Expr, Literal, Value};
 
 /// One step of a schema change. SQLite can't alter some things in place, so it changes them from
 /// the table's current definition, which only the database knows.
@@ -26,7 +26,8 @@ pub(crate) enum Step {
     Sqlite(Task),
 }
 
-pub(crate) fn plan(driver: Driver, operation: &Operation) -> Result<Vec<Step>> {
+pub(crate) fn plan(driver: crate::db::Driver, operation: &Operation) -> Result<Vec<Step>> {
+    let driver = Driver::try_from(driver)?;
     let mut ddl = Ddl {
         driver,
         steps: Vec::new(),
@@ -931,7 +932,9 @@ impl Ddl {
                     "MySQL and MariaDB comments and enumeration values can't contain `\\` or NUL, as in `{text}`"
                 ))
             }),
-            Driver::Postgres | Driver::Sqlite => Ok(escape(self.driver, Literal::from(text))?.as_str().to_owned()),
+            Driver::Postgres | Driver::Sqlite => {
+                Ok(escape(self.driver.into(), Literal::from(text))?.as_str().to_owned())
+            }
         }
     }
 
@@ -954,16 +957,16 @@ impl Ddl {
     }
 
     fn quote(&self, name: &str) -> String {
-        quote(self.driver, name)
+        quote(self.driver.into(), name)
     }
 
     fn table(&self, table: &TableName) -> String {
-        table.quoted(self.driver)
+        table.quoted(self.driver.into())
     }
 
     /// An index's name, qualified with its table's schema, where PostgreSQL and SQLite look for it.
     fn index_in_schema(&self, table: &TableName, name: &str) -> String {
-        table.in_schema(self.driver, name)
+        table.in_schema(self.driver.into(), name)
     }
 
     fn columns(&self, columns: &[String]) -> String {
@@ -989,7 +992,7 @@ impl Parameters for Literals {
     fn write(&mut self, driver: Driver, sql: &mut String, value: Value<'static>) {
         let written = literal(value).and_then(|literal| match (driver, literal) {
             (Driver::MariaDb, Literal::Text(text)) if self.expression => expression_text(&text),
-            (_, literal) => Ok(escape(driver, literal)?.as_str().to_owned()),
+            (_, literal) => Ok(escape(driver.into(), literal)?.as_str().to_owned()),
         });
         match written {
             Ok(literal) => sql.push_str(&literal),
@@ -1058,7 +1061,7 @@ fn current_timestamp(driver: Driver, kind: &Type) -> String {
 
 /// The sequence PostgreSQL creates for a serial column, in its table's schema.
 fn sequence(driver: Driver, table: &TableName, column: &str) -> String {
-    table.in_schema(driver, &format!("{}_{column}_seq", table.name))
+    table.in_schema(driver.into(), &format!("{}_{column}_seq", table.name))
 }
 
 const fn postgres_integer(size: IntegerSize) -> &'static str {

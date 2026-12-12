@@ -88,6 +88,23 @@ pub struct ServerError {
     pub kind: ErrorKind,
 }
 
+#[cfg(feature = "database-custom")]
+impl ServerError {
+    /// Create a classified server error. A driver can also set the vendor's `code`
+    /// and the name of a violated `constraint` before returning it.
+    #[must_use]
+    pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+            code: None,
+            mysql_errno: None,
+            constraint: None,
+            routine: None,
+        }
+    }
+}
+
 impl fmt::Display for ServerError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.message)
@@ -212,6 +229,8 @@ impl DatabaseError {
                 matches!(server.mysql_errno, Some(1020 | 1205 | 1213))
             }
             Driver::Sqlite => matches!(server.kind, ErrorKind::Busy | ErrorKind::Locked),
+            #[cfg(feature = "database-custom")]
+            Driver::Custom(_) => matches!(server.kind, ErrorKind::Deadlock | ErrorKind::SerializationFailure),
         }
     }
 
@@ -222,6 +241,8 @@ impl DatabaseError {
                 .as_server_error()
                 .is_some_and(|server| matches!(server.mysql_errno, Some(1020 | 1213))),
             Driver::Postgres | Driver::Sqlite => false,
+            #[cfg(feature = "database-custom")]
+            Driver::Custom(_) => false,
         }
     }
 
@@ -240,6 +261,8 @@ impl DatabaseError {
             Driver::Postgres => server.code.as_deref() == Some("3D000"),
             Driver::MySql | Driver::MariaDb => server.mysql_errno == Some(1049),
             Driver::Sqlite => false,
+            #[cfg(feature = "database-custom")]
+            Driver::Custom(_) => false,
         }
     }
 }

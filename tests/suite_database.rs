@@ -4,6 +4,8 @@ mod support;
 
 #[cfg(feature = "database-sqlite")]
 mod database;
+#[cfg(feature = "database-custom")]
+mod database_custom;
 #[cfg(feature = "database-sqlite")]
 mod database_joining;
 #[cfg(feature = "database-sqlite")]

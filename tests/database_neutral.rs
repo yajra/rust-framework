@@ -495,6 +495,8 @@ async fn typed_returning_contract(connection: &Connection) -> laravel::Result<()
         roles: Vec<String>,
     }
     let json_type = match connection.driver() {
+        #[cfg(feature = "database-custom")]
+        Driver::Custom(_) => unreachable!("this test uses the built-in drivers"),
         Driver::Postgres => "JSONB",
         Driver::MySql | Driver::MariaDb => "JSON",
         Driver::Sqlite => "TEXT",
@@ -654,6 +656,8 @@ async fn typed_returning_contract(connection: &Connection) -> laravel::Result<()
 
 async fn insert_returning_contract(connection: &Connection) -> laravel::Result<()> {
     let identity = match connection.driver() {
+        #[cfg(feature = "database-custom")]
+        Driver::Custom(_) => unreachable!("this test uses the built-in drivers"),
         Driver::Postgres => "SERIAL PRIMARY KEY",
         Driver::MySql | Driver::MariaDb => "BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY",
         Driver::Sqlite => "INTEGER PRIMARY KEY",
@@ -665,6 +669,8 @@ async fn insert_returning_contract(connection: &Connection) -> laravel::Result<(
         .statement()
         .await?;
     let insert = match connection.driver() {
+        #[cfg(feature = "database-custom")]
+        Driver::Custom(_) => unreachable!("this test uses the built-in drivers"),
         Driver::MySql | Driver::MariaDb => "INSERT INTO neutral_insert_ids (label) VALUES (?)",
         Driver::Postgres => "INSERT INTO neutral_insert_ids (label) VALUES ($1) RETURNING id",
         Driver::Sqlite => "INSERT INTO neutral_insert_ids (label) VALUES (?) RETURNING id",
@@ -1167,6 +1173,8 @@ async fn validated_payment_contract(definition: ConnectionConfig) -> laravel::Re
         }).create();
     let connection = app.resolve::<DatabaseManager>().await.default_connection()?;
     let decimal = match connection.driver() {
+        #[cfg(feature = "database-custom")]
+        Driver::Custom(_) => unreachable!("this test uses the built-in drivers"),
         Driver::Postgres => "NUMERIC",
         Driver::MySql | Driver::MariaDb => "DECIMAL(60,30)",
         Driver::Sqlite => "TEXT",
@@ -1258,6 +1266,8 @@ async fn json_and_identifier_contract(connection: &Connection) -> laravel::Resul
         value: T,
     }
     let (uuid_type, json_type) = match connection.driver() {
+        #[cfg(feature = "database-custom")]
+        Driver::Custom(_) => unreachable!("this test uses the built-in drivers"),
         Driver::Postgres => ("UUID", "JSONB"),
         Driver::MySql | Driver::MariaDb => ("VARCHAR(36)", "JSON"),
         Driver::Sqlite => ("TEXT", "TEXT"),
@@ -1419,6 +1429,8 @@ async fn json_and_identifier_contract(connection: &Connection) -> laravel::Resul
 
 async fn decimal_zero_scale_contract(connection: &Connection) -> laravel::Result<()> {
     let decimal_type = match connection.driver() {
+        #[cfg(feature = "database-custom")]
+        Driver::Custom(_) => unreachable!("this test uses the built-in drivers"),
         Driver::Postgres => "NUMERIC(10,2)",
         Driver::MySql | Driver::MariaDb => "DECIMAL(10,2)",
         Driver::Sqlite => "TEXT",
@@ -1470,6 +1482,8 @@ async fn decimal_zero_scale_contract(connection: &Connection) -> laravel::Result
 
 async fn temporal_and_decimal_contract(connection: &Connection) -> laravel::Result<()> {
     let (time_type, datetime_type, timestamp_type, decimal_type) = match connection.driver() {
+        #[cfg(feature = "database-custom")]
+        Driver::Custom(_) => unreachable!("this test uses the built-in drivers"),
         Driver::Postgres => ("TIME(6)", "TIMESTAMP(6)", "TIMESTAMPTZ(6)", "NUMERIC(60,30)"),
         Driver::MySql | Driver::MariaDb => ("TIME(6)", "DATETIME(6)", "TIMESTAMP(6)", "DECIMAL(60,30)"),
         Driver::Sqlite => ("TEXT", "TEXT", "TEXT", "TEXT"),

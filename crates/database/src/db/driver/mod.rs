@@ -22,6 +22,8 @@ use futures_util::future::BoxFuture;
 use futures_util::stream::BoxStream;
 
 use crate::db::Value;
+#[cfg(feature = "database-custom")]
+use crate::db::custom::{self, Statement};
 #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
 use crate::numeric::Decimal;
 
@@ -276,6 +278,8 @@ pub(crate) enum DriverRow {
     MySql(mysql::MySqlRow),
     #[cfg(feature = "database-sqlite")]
     Sqlite(sqlite::SqliteRow),
+    #[cfg(feature = "database-custom")]
+    Custom(custom::Row),
 }
 
 /// A live physical connection to one enabled backend.
@@ -286,6 +290,8 @@ pub(crate) enum DriverConn {
     MySql(mysql::MySqlConn),
     #[cfg(feature = "database-sqlite")]
     Sqlite(sqlite::SqliteConn),
+    #[cfg(feature = "database-custom")]
+    Custom(Box<dyn custom::Connection>),
 }
 
 impl DriverConn {
@@ -299,6 +305,11 @@ impl DriverConn {
     ) -> BoxFuture<'a, Result<Self, DatabaseError>> {
         Box::pin(async move {
             match options {
+                #[cfg(feature = "database-custom")]
+                DriverOptions::Custom(connector) => tokio::time::timeout_at(deadline, connector.connect())
+                    .await
+                    .map_err(|_| DatabaseError::PoolTimedOut)?
+                    .map(Self::Custom),
                 #[cfg(feature = "database-postgres")]
                 DriverOptions::Postgres(options) => {
                     postgres::PgConn::connect(options, deadline).await.map(Self::Postgres)
@@ -323,6 +334,8 @@ impl DriverConn {
             Self::MySql(conn) => conn.is_closed(),
             #[cfg(feature = "database-sqlite")]
             Self::Sqlite(conn) => conn.is_closed(),
+            #[cfg(feature = "database-custom")]
+            Self::Custom(conn) => conn.is_closed(),
         }
     }
 
@@ -335,6 +348,8 @@ impl DriverConn {
                 Self::MySql(conn) => conn.ping().await,
                 #[cfg(feature = "database-sqlite")]
                 Self::Sqlite(conn) => conn.ping().await,
+                #[cfg(feature = "database-custom")]
+                Self::Custom(conn) => conn.ping().await,
             }
         })
     }
@@ -348,11 +363,23 @@ impl DriverConn {
                 Self::MySql(conn) => conn.close().await,
                 #[cfg(feature = "database-sqlite")]
                 Self::Sqlite(conn) => conn.close().await,
+                #[cfg(feature = "database-custom")]
+                Self::Custom(conn) => conn.close().await,
             }
         })
     }
 
     pub(crate) fn execute_simple<'a>(&'a mut self, sql: &'a str) -> BoxFuture<'a, Result<DriverResult, DatabaseError>> {
+        self.execute_unprepared(sql, 6, false)
+    }
+
+    pub(crate) fn execute_unprepared<'a>(
+        &'a mut self,
+        sql: &'a str,
+        time_precision: u8,
+        in_transaction: bool,
+    ) -> BoxFuture<'a, Result<DriverResult, DatabaseError>> {
+        let _ = (time_precision, in_transaction);
         Box::pin(async move {
             match self {
                 #[cfg(feature = "database-postgres")]
@@ -361,6 +388,8 @@ impl DriverConn {
                 Self::MySql(conn) => conn.execute_simple(sql).await,
                 #[cfg(feature = "database-sqlite")]
                 Self::Sqlite(conn) => conn.execute_simple(sql).await,
+                #[cfg(feature = "database-custom")]
+                Self::Custom(_) => self.execute(sql, &[], time_precision, false, in_transaction).await,
             }
         })
     }
@@ -375,6 +404,18 @@ impl DriverConn {
     ) -> Result<Vec<DriverRow>, DatabaseError> {
         let _ = in_transaction;
         match self {
+            #[cfg(feature = "database-custom")]
+            Self::Custom(conn) => conn
+                .query(Statement {
+                    sql,
+                    first_only: false,
+                    bindings: params,
+                    time_precision,
+                    persistent,
+                    in_transaction,
+                })
+                .await
+                .map(|rows| rows.into_iter().map(DriverRow::Custom).collect()),
             #[cfg(feature = "database-postgres")]
             Self::Postgres(conn) => conn
                 .query_all(sql, params, time_precision, persistent, in_transaction)
@@ -403,6 +444,18 @@ impl DriverConn {
     ) -> Result<Option<DriverRow>, DatabaseError> {
         let _ = in_transaction;
         match self {
+            #[cfg(feature = "database-custom")]
+            Self::Custom(conn) => conn
+                .query(Statement {
+                    sql,
+                    first_only: true,
+                    bindings: params,
+                    time_precision,
+                    persistent,
+                    in_transaction,
+                })
+                .await
+                .map(|rows| rows.into_iter().next().map(DriverRow::Custom)),
             #[cfg(feature = "database-postgres")]
             Self::Postgres(conn) => conn
                 .query_one(sql, params, time_precision, persistent, in_transaction)
@@ -431,6 +484,21 @@ impl DriverConn {
     ) -> Result<DriverResult, DatabaseError> {
         let _ = in_transaction;
         match self {
+            #[cfg(feature = "database-custom")]
+            Self::Custom(conn) => conn
+                .execute(Statement {
+                    sql,
+                    first_only: false,
+                    bindings: params,
+                    time_precision,
+                    persistent,
+                    in_transaction,
+                })
+                .await
+                .map(|rows_affected| DriverResult {
+                    rows_affected,
+                    last_insert_id: None,
+                }),
             #[cfg(feature = "database-postgres")]
             Self::Postgres(conn) => {
                 conn.execute(sql, params, time_precision, persistent, in_transaction)
@@ -452,7 +520,13 @@ impl DriverConn {
         in_transaction: bool,
     ) -> Result<(Vec<DriverRow>, bool), DatabaseError> {
         let _ = in_transaction;
+        #[cfg(not(feature = "database-builtin"))]
+        let _ = (sql, params, time_precision, limit);
         match self {
+            #[cfg(feature = "database-custom")]
+            Self::Custom(_) => Err(DatabaseError::Protocol(
+                "package drivers do not support returning clauses".into(),
+            )),
             #[cfg(feature = "database-postgres")]
             Self::Postgres(conn) => conn
                 .returning(sql, params, time_precision, limit, in_transaction)
@@ -479,7 +553,13 @@ impl DriverConn {
         in_transaction: bool,
     ) -> Result<Vec<DriverResultSet>, DatabaseError> {
         let _ = in_transaction;
+        #[cfg(not(feature = "database-builtin"))]
+        let _ = (sql, params, time_precision);
         match self {
+            #[cfg(feature = "database-custom")]
+            Self::Custom(_) => Err(DatabaseError::Protocol(
+                "package drivers do not support multiple result sets".into(),
+            )),
             #[cfg(feature = "database-postgres")]
             Self::Postgres(conn) => conn
                 .query_result_sets(sql, params, time_precision, in_transaction)
@@ -505,7 +585,13 @@ impl DriverConn {
     }
 
     pub(crate) async fn column_names(&mut self, sql: &str) -> Result<Vec<String>, DatabaseError> {
+        #[cfg(not(feature = "database-builtin"))]
+        let _ = sql;
         match self {
+            #[cfg(feature = "database-custom")]
+            Self::Custom(_) => Err(DatabaseError::Protocol(
+                "package drivers do not support column inspection".into(),
+            )),
             #[cfg(feature = "database-postgres")]
             Self::Postgres(conn) => conn.column_names(sql).await,
             #[cfg(feature = "database-mysql")]
@@ -523,7 +609,13 @@ impl DriverConn {
         in_transaction: bool,
     ) -> Result<BoxStream<'a, Result<DriverRow, DatabaseError>>, DatabaseError> {
         let _ = in_transaction;
+        #[cfg(not(feature = "database-builtin"))]
+        let _ = (sql, params, time_precision);
         match self {
+            #[cfg(feature = "database-custom")]
+            Self::Custom(_) => Err(DatabaseError::Protocol(
+                "package drivers do not support streaming cursors".into(),
+            )),
             #[cfg(feature = "database-postgres")]
             Self::Postgres(conn) => conn.query_stream(sql, params, time_precision, in_transaction).await,
             #[cfg(feature = "database-mysql")]

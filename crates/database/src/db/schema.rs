@@ -249,7 +249,10 @@ impl<'a> Schema<'a> {
                  `db::default_connection()?.schema()`",
             ));
         };
+        #[cfg(feature = "database-builtin")]
         let joined = connection.joined(None)?.is_some();
+        #[cfg(not(feature = "database-builtin"))]
+        let _ = callback;
         match connection.driver() {
             #[cfg(feature = "database-postgres")]
             Driver::Postgres if !joined => {
@@ -276,6 +279,8 @@ impl<'a> Schema<'a> {
                 let checks = ("PRAGMA defer_foreign_keys = ON", "PRAGMA defer_foreign_keys = OFF");
                 in_transaction(connection, checks, Verify::References, callback).await
             }
+            #[cfg(feature = "database-custom")]
+            Driver::Custom(_) => Err(crate::error::fail("package drivers do not support foreign key checks")),
             #[cfg_attr(
                 all(
                     feature = "database-postgres",
@@ -425,6 +430,7 @@ pub(super) async fn transaction<T>(
 
 /// Whether a transaction without foreign key checks checks every reference before it commits.
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg(feature = "database-builtin")]
 enum Verify {
     References,
     Nothing,
@@ -453,6 +459,7 @@ async fn without_checks<T>(
 /// Run `callback` in a savepoint of the transaction open on `connection`, with the checks off
 /// between the `(off, on)` statements, which change only the transaction's connection. Turning
 /// PostgreSQL's checks back on checks the references the callback deferred.
+#[cfg(feature = "database-builtin")]
 async fn in_transaction<T>(
     connection: &Connection,
     (off, on): (&'static str, &'static str),
@@ -476,6 +483,7 @@ async fn in_transaction<T>(
 }
 
 /// Run `callback` in `tx`, then commit, or roll back after an error.
+#[cfg(feature = "database-builtin")]
 async fn finish<T>(
     mut tx: Transaction<'static>,
     verify: Verify,
@@ -493,6 +501,7 @@ async fn finish<T>(
 
 /// Fail when a row references a row that doesn't exist, which SQLite doesn't check while
 /// enforcement is off.
+#[cfg(feature = "database-builtin")]
 async fn check_foreign_keys(tx: &mut Transaction<'_>) -> Result<()> {
     let violations = tx.query("pragma foreign_key_check").select().await?;
     let Some(violation) = violations.first() else {

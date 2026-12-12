@@ -18,9 +18,12 @@ doc = false
 
 [features]
 database = ["dep:async-stream", "dep:fake", "dep:regex", "dep:tempfile", "laravel_core/database"]
-database-mysql = ["database", "dep:mysql_async", "laravel_core/database-mysql"]
-database-postgres = ["database", "dep:bytes", "dep:rustls", "dep:rustls-native-certs", "dep:tokio-postgres", "dep:tokio-postgres-rustls", "dep:tokio-rustls", "dep:webpki-roots", "laravel_core/database-postgres"]
-database-sqlite = ["database", "dep:rusqlite", "laravel_core/database-sqlite"]
+# The built-in engines have schema clients and support test database cloning.
+database-builtin = ["database"]
+database-custom = ["database", "laravel_core/database-custom"]
+database-mysql = ["database-builtin", "dep:mysql_async", "laravel_core/database-mysql"]
+database-postgres = ["database-builtin", "dep:bytes", "dep:rustls", "dep:rustls-native-certs", "dep:tokio-postgres", "dep:tokio-postgres-rustls", "dep:tokio-rustls", "dep:webpki-roots", "laravel_core/database-postgres"]
+database-sqlite = ["database-builtin", "dep:rusqlite", "laravel_core/database-sqlite"]
 inertia = ["dep:inertia-laravel-rust", "laravel_core/inertia"]
 
 [dependencies]

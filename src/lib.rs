@@ -56,6 +56,7 @@
 //! | --- | --- |
 //! | `inertia` (default) | [Inertia](https://inertiajs.com) pages, in `laravel::inertia` |
 //! | `minijinja` (default) | `.html` views in Jinja's syntax, rendered by MiniJinja |
+//! | `database-custom` | Package-provided SQL connections in `laravel::db::custom` |
 //! | `database-sqlite`, `database-postgres`, `database-mysql` | Database connections for each driver, in `laravel::db`, and models in `laravel::model` |
 //! | `redis` | Redis connections, in `laravel::redis`, and the `redis` cache store, session driver, and queue driver |
 //! | `s3` | S3-compatible file storage |
@@ -75,12 +76,15 @@ extern crate self as laravel;
 #[cfg(all(
     feature = "database",
     not(any(
+        feature = "database-custom",
         feature = "database-sqlite",
         feature = "database-postgres",
         feature = "database-mysql"
     ))
 ))]
-compile_error!("enable a database driver feature: `database-sqlite`, `database-postgres` or `database-mysql`");
+compile_error!(
+    "enable a database driver feature: `database-sqlite`, `database-postgres`, `database-mysql` or `database-custom`"
+);
 
 pub mod auth;
 pub mod broadcast;

@@ -3,6 +3,7 @@
 - [Introduction](#introduction)
 - [Configuration](#configuration)
     - [Drivers](#drivers)
+    - [Package drivers](#package-drivers)
     - [SQLite](#sqlite)
     - [Defining more connections](#defining-more-connections)
     - [Time precision](#time-precision)
@@ -66,8 +67,54 @@ laravel-rust = { version = "0.1", features = ["database-postgres", "database-sql
 | `database-postgres` | PostgreSQL |
 | `database-mysql` | MySQL and MariaDB |
 | `database-sqlite` | SQLite |
+| `database-custom` | Raw SQL and transactions through package drivers |
 
 Without a driver feature, the `laravel::db` module doesn't exist, and the database session, cache, and queue drivers can't run.
+
+<a name="package-drivers"></a>
+### Package drivers
+
+Enable `database-custom` and register the package's [service provider](packages.md#service-providers). You can use this feature on its own or alongside the built-in drivers. Set `DB_CONNECTION` to the **connection name**. Several connections can use the same driver with different settings.
+
+This provider configures a connection named `reports` and registers a factory for the `analytics` driver.
+
+```rust
+use laravel::config::{Config, Env, database::ConnectionConfig};
+use laravel::container::Registrar;
+use laravel::foundation::ServiceProvider;
+
+impl ServiceProvider for AnalyticsProvider {
+    fn config(&self, config: &mut Config, env: &Env) {
+        config.database.connections.entry("reports".into()).or_insert_with(|| {
+            ConnectionConfig::custom("analytics")
+                .settings(AnalyticsSettings::from_env(env))
+                .max_connections(5)
+        });
+    }
+
+    fn register(&self, app: &mut Registrar) {
+        app.database().extend("analytics", |connection| {
+            let settings = connection.settings::<AnalyticsSettings>()?;
+            Ok(AnalyticsDriver::new(settings.clone()))
+        });
+    }
+}
+```
+
+With `DB_CONNECTION=reports`, a handler uses the usual query API. Leave `DATABASE_URL` unset when the package supplies the connection settings.
+
+```rust
+let account = 42_i64;
+let count = laravel::db::query!("select count(*) from events where account_id = {account}")
+    .scalar::<i64>()
+    .await?;
+```
+
+The factory builds a `db::custom::Driver` when the pool is first used. Its asynchronous `connect` method opens one physical `db::custom::Connection`. Laravel manages checkout, timeouts, idle sessions and shutdown. The driver chooses `?`, `$1` or `:1` placeholders with `Driver::PLACEHOLDER`. Pass the statement's bindings to the database client separately from its SQL. Return ordered `db::custom::Row` values for reads and the affected row count for writes.
+
+The session receives transaction and savepoint operations through `Connection::transaction`. Honor `Statement::in_transaction` when deciding whether to commit a write. Dropping a session must discard uncommitted work. See the [test driver](../tests/database_custom.rs) for a complete implementation using the public API.
+
+Package drivers support raw queries, writes and transactions. They have no query builder or schema dialect yet. Models, migrations, database-backed stores, streaming cursors, multiple result sets and returning clauses require additional support. Endpoint overrides and password providers are unavailable for package connections. Enabling this feature adds `Driver::Custom(name)` to the public driver enum, so include it in exhaustive matches.
 
 <a name="sqlite"></a>
 ### SQLite

@@ -56,6 +56,8 @@ impl MissingDatabase {
                 };
                 (name, source)
             }
+            #[cfg(feature = "database-custom")]
+            DriverOptions::Custom(_) => return Ok(None),
             #[cfg(feature = "database-sqlite")]
             DriverOptions::Sqlite(_) => unreachable!("only PostgreSQL and MySQL report a missing database"),
         };
@@ -75,7 +77,7 @@ impl MissingDatabase {
             Driver::MySql | Driver::MariaDb => {
                 format!("CREATE DATABASE IF NOT EXISTS `{}`", self.name.replace('`', "``"))
             }
-            Driver::Sqlite => unreachable!("only PostgreSQL and MySQL databases are created"),
+            _ => unreachable!("only PostgreSQL and MySQL databases are created"),
         };
         let server = manager.connect(self.server)?;
         let created = server.query(AssertSqlSafe(sql)).statement().await.map(drop);

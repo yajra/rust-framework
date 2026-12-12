@@ -234,6 +234,14 @@ impl ConnectionConfig {
         Self::from_source(Source::Url(url.into()))
     }
 
+    /// Starts a connection for a driver registered by a service provider. Call
+    /// [`CustomConnection::settings`] to give the driver its typed configuration.
+    #[cfg(feature = "database-custom")]
+    #[must_use]
+    pub const fn custom(driver: &'static str) -> CustomConnection {
+        CustomConnection { driver }
+    }
+
     /// Returns a SQLite connection that uses typed options.
     ///
     /// ```
@@ -579,6 +587,14 @@ impl fmt::Debug for ConnectionConfig {
 #[derive(Clone)]
 #[non_exhaustive]
 pub enum Source {
+    /// A package-provided driver and its typed connection settings.
+    #[cfg(feature = "database-custom")]
+    Custom {
+        /// The name registered by the package.
+        driver: &'static str,
+        /// The settings to pass to the factory. May contain credentials.
+        settings: super::DriverSettings,
+    },
     /// A URL, such as `postgres://app:secret@localhost/app`, including any credentials.
     Url(String),
     /// Typed SQLite options, such as the file, pragmas, and connection settings.
@@ -593,6 +609,26 @@ pub enum Source {
     /// Typed MySQL options for a MariaDB server.
     #[cfg(feature = "database-mysql")]
     MariaDb(MySqlOptions),
+}
+
+/// A package connection awaiting its driver-specific settings.
+#[cfg(feature = "database-custom")]
+#[derive(Debug)]
+pub struct CustomConnection {
+    driver: &'static str,
+}
+
+#[cfg(feature = "database-custom")]
+impl CustomConnection {
+    /// Finish the connection with the settings its package expects. Pass `()` for a
+    /// driver without settings. The resulting connection supports the usual pool options.
+    #[must_use]
+    pub fn settings<T: fmt::Debug + Send + Sync + 'static>(self, settings: T) -> ConnectionConfig {
+        ConnectionConfig::from_source(Source::Custom {
+            driver: self.driver,
+            settings: super::DriverSettings::new(settings),
+        })
+    }
 }
 
 /// TLS mode for PostgreSQL and MySQL connections.
@@ -1179,6 +1215,8 @@ impl fmt::Debug for Source {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let variant = match self {
             Self::Url(_) => "Url",
+            #[cfg(feature = "database-custom")]
+            Self::Custom { .. } => "Custom",
             #[cfg(feature = "database-sqlite")]
             Self::Sqlite(_) => "Sqlite",
             #[cfg(feature = "database-postgres")]

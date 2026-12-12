@@ -414,6 +414,8 @@ fn contract_application(connection: ConnectionConfig) -> Application {
 async fn conflict() -> laravel::Result<()> {
     let connection = db::default_connection()?;
     match connection.driver() {
+        #[cfg(feature = "database-custom")]
+        Driver::Custom(_) => unreachable!("this test uses the built-in drivers"),
         Driver::Postgres => {
             connection
                 .query("DO $$ BEGIN RAISE EXCEPTION USING ERRCODE = '40001'; END $$")

@@ -10,10 +10,10 @@ pub(crate) struct DatabaseServiceProvider;
 
 impl ServiceProvider for DatabaseServiceProvider {
     fn register(&self, app: &mut Registrar) {
-        app.instance(DatabaseManager::new(
-            &app.config().database,
-            &app.config().app.base_path,
-        ));
+        let manager = DatabaseManager::new(&app.config().database, &app.config().app.base_path);
+        #[cfg(feature = "database-custom")]
+        app.database().attach(&manager);
+        app.instance(manager);
         app.part(crate::model::Factories::default());
     }
 

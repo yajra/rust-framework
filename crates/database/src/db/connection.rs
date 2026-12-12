@@ -82,6 +82,7 @@ impl Connection {
     }
 
     /// Where writes go: a test's own database, the writer's first URL, or the connection's source.
+    #[cfg(feature = "database-builtin")]
     pub(crate) fn writer_source(&self) -> crate::config::database::Source {
         self.entry.writer_source()
     }
@@ -325,6 +326,12 @@ impl Connection {
     /// Returns an error when the query fails, or the server returns no version.
     pub async fn server_version(&self) -> Result<String> {
         let sql = match self.driver() {
+            #[cfg(feature = "database-custom")]
+            Driver::Custom(_) => {
+                return Err(crate::error::fail(
+                    "package drivers do not support server version inspection",
+                ));
+            }
             Driver::Sqlite => "SELECT sqlite_version()",
             Driver::Postgres | Driver::MySql | Driver::MariaDb => "SELECT version()",
         };

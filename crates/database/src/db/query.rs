@@ -120,7 +120,7 @@ impl QueryOp {
                 .await
                 .map(|result| QueryOutput::Result(QueryResult(result))),
             Self::Unprepared => conn
-                .execute_simple(sql)
+                .execute_unprepared(sql, precision, in_tx)
                 .await
                 .map(|result| QueryOutput::Result(QueryResult(result))),
             Self::Returning { limit, .. } => {
@@ -369,9 +369,25 @@ impl<'c> Query<'c> {
         use std::fmt::Write as _;
 
         if let QueryState::Ready(ready) = &self.0 {
-            match ready.source.entry().driver {
+            let entry = ready.source.entry();
+            match entry.driver {
                 Driver::Postgres => {
                     write!(sql, "${}", ready.bindings.len() + 1).expect("writing to a String cannot fail");
+                }
+                #[cfg(feature = "database-custom")]
+                Driver::Custom(name) => {
+                    use super::custom::Placeholder;
+                    let n = ready.bindings.len() + 1;
+                    match entry.drivers.placeholder(name) {
+                        Ok(Placeholder::QuestionMark) => sql.push('?'),
+                        Ok(Placeholder::DollarNumbered) => {
+                            let _ = write!(sql, "${n}");
+                        }
+                        Ok(Placeholder::ColonNumbered) => {
+                            let _ = write!(sql, ":{n}");
+                        }
+                        Err(error) => return Self::failed(error),
+                    }
                 }
                 Driver::MySql | Driver::MariaDb | Driver::Sqlite => sql.push('?'),
             }
@@ -982,7 +998,7 @@ fn validate_params(driver: Driver, params: &[Value<'static>]) -> std::result::Re
                 }
             }
             Value::UnsignedInteger(Some(v))
-                if !matches!(driver, Driver::MySql | Driver::MariaDb) && i64::try_from(*v).is_err() =>
+                if matches!(driver, Driver::Postgres | Driver::Sqlite) && i64::try_from(*v).is_err() =>
             {
                 return Err(DatabaseError::Encode(format!(
                     "unsigned integer {v} exceeds i64::MAX for {driver}"
@@ -1180,6 +1196,8 @@ pub(super) fn span(driver: Driver, sql: &str) -> tracing::Span {
         Driver::MariaDb => "mariadb",
         Driver::MySql => "mysql",
         Driver::Sqlite => "sqlite",
+        #[cfg(feature = "database-custom")]
+        Driver::Custom(name) => name,
     };
     let span = tracing::debug_span!(
         target: crate::foundation::telemetry::DB_TARGET,

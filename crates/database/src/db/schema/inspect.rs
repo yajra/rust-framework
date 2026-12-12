@@ -147,6 +147,12 @@ impl<'a> Schema<'a> {
         Box::pin(async move {
             let driver = on.driver();
             let query = match driver {
+                #[cfg(feature = "database-custom")]
+                Driver::Custom(name) => {
+                    return Err(crate::error::fail(format!(
+                        "database driver `{name}` does not support schema inspection"
+                    )));
+                }
                 Driver::Postgres => on
                     .query("select count(*) from pg_class where oid = to_regclass($1) and relkind in ('r', 'p')".into())
                     .bind(table.quoted(driver)),
@@ -305,6 +311,8 @@ impl<'a> Schema<'a> {
         Box::pin(async move {
             let driver = on.driver();
             let query = match driver {
+                #[cfg(feature = "database-custom")]
+                Driver::Custom(name) => return Err(crate::error::fail(format!("database driver `{name}` does not support schema inspection"))),
                 Driver::Postgres => on
                     .query(
                         "select c.conname as name, string_agg(la.attname, ',' order by k.ord) as columns, \
@@ -434,6 +442,12 @@ impl<'a> Schema<'a> {
         let mut on = self.on;
         Box::pin(async move {
             let sql = match on.driver() {
+                #[cfg(feature = "database-custom")]
+                Driver::Custom(name) => {
+                    return Err(crate::error::fail(format!(
+                        "database driver `{name}` does not support schema inspection"
+                    )));
+                }
                 Driver::Postgres => {
                     "select c.relname as name, n.nspname as schema from pg_class c \
                      join pg_namespace n on n.oid = c.relnamespace \
@@ -487,6 +501,8 @@ impl<'a> Schema<'a> {
         Box::pin(async move {
             let driver = on.driver();
             let query = match driver {
+                #[cfg(feature = "database-custom")]
+                Driver::Custom(name) => return Err(crate::error::fail(format!("database driver `{name}` does not support schema inspection"))),
                 Driver::Postgres => on
                     .query(
                         "select a.attname as name, format_type(a.atttypid, a.atttypmod) as type_name, \
@@ -568,6 +584,8 @@ async fn indexes(
     location: &'static Location<'static>,
 ) -> Result<Vec<Index>> {
     let query = match driver {
+                #[cfg(feature = "database-custom")]
+                Driver::Custom(name) => return Err(crate::error::fail(format!("database driver `{name}` does not support schema inspection"))),
         Driver::Postgres => on
             .query(
                 "select ic.relname as name, (select string_agg(a.attname, ',' order by k.position) \
@@ -650,6 +668,12 @@ fn column(driver: Driver, row: &Row) -> Result<Column> {
 /// database, or the SQLite `main` database.
 async fn views(on: &mut On<'_>, schema: Option<&str>, location: &'static Location<'static>) -> Result<Vec<View>> {
     let query = match on.driver() {
+        #[cfg(feature = "database-custom")]
+        Driver::Custom(name) => {
+            return Err(crate::error::fail(format!(
+                "database driver `{name}` does not support schema inspection"
+            )));
+        }
         Driver::Postgres => on
             .query(
                 "select viewname as name, schemaname as schema, definition from pg_views \

@@ -5,6 +5,8 @@ mod builder;
 pub use laravel_core::db::callbacks;
 mod connection;
 pub(crate) use laravel_core::db::defaults;
+#[cfg(feature = "database-custom")]
+pub mod custom;
 mod diagnostics;
 mod driver;
 #[doc(hidden)]
@@ -103,6 +105,9 @@ pub enum Driver {
     MariaDb,
     /// SQLite.
     Sqlite,
+    /// A package-provided SQL driver registered under this name.
+    #[cfg(feature = "database-custom")]
+    Custom(&'static str),
 }
 
 impl Driver {
@@ -112,13 +117,15 @@ impl Driver {
             Self::MySql => "MySQL",
             Self::MariaDb => "MariaDB",
             Self::Sqlite => "SQLite",
+            #[cfg(feature = "database-custom")]
+            Self::Custom(name) => name,
         }
     }
 
     /// Whether an insert can return the row it inserted, with `returning`. MariaDB can from 10.5,
     /// and the bundled SQLite from 3.35.
     pub(crate) const fn returns_inserted_rows(self) -> bool {
-        !matches!(self, Self::MySql)
+        matches!(self, Self::Postgres | Self::MariaDb | Self::Sqlite)
     }
 }
 
@@ -126,6 +133,50 @@ impl Driver {
 impl fmt::Display for Driver {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(self.name())
+    }
+}
+
+/// A dialect the built-in SQL compilers understand. Reject an unknown dialect
+/// before rendering any part of a query or schema operation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Dialect {
+    Postgres,
+    MySql,
+    MariaDb,
+    Sqlite,
+}
+
+impl TryFrom<Driver> for Dialect {
+    type Error = crate::Error;
+
+    fn try_from(driver: Driver) -> Result<Self> {
+        match driver {
+            Driver::Postgres => Ok(Self::Postgres),
+            Driver::MySql => Ok(Self::MySql),
+            Driver::MariaDb => Ok(Self::MariaDb),
+            Driver::Sqlite => Ok(Self::Sqlite),
+            #[cfg(feature = "database-custom")]
+            Driver::Custom(name) => Err(crate::error::fail(format!(
+                "database driver `{name}` has no SQL dialect for this operation. Use a raw SQL query"
+            ))),
+        }
+    }
+}
+
+impl From<Dialect> for Driver {
+    fn from(dialect: Dialect) -> Self {
+        match dialect {
+            Dialect::Postgres => Self::Postgres,
+            Dialect::MySql => Self::MySql,
+            Dialect::MariaDb => Self::MariaDb,
+            Dialect::Sqlite => Self::Sqlite,
+        }
+    }
+}
+
+impl fmt::Display for Dialect {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        Driver::from(*self).fmt(f)
     }
 }
 
@@ -139,6 +190,8 @@ struct Entry {
     diagnostics: Arc<Diagnostics>,
     global_diagnostics: Arc<Diagnostics>,
     lifecycle: Arc<Lifecycle>,
+    #[cfg(feature = "database-custom")]
+    drivers: custom::Registry,
 }
 
 impl Entry {
@@ -165,6 +218,8 @@ impl Entry {
             diagnostics: Arc::default(),
             global_diagnostics: Arc::clone(&manager.diagnostics),
             lifecycle: Arc::clone(&manager.lifecycle),
+            #[cfg(feature = "database-custom")]
+            drivers: manager.drivers.clone(),
         })
     }
 
@@ -173,6 +228,7 @@ impl Entry {
     }
 
     /// Where writes go: a test's own database, the writer's first URL, or the connection's source.
+    #[cfg(feature = "database-builtin")]
     fn writer_source(&self) -> crate::config::database::Source {
         use crate::config::database::{Host, Source};
 
@@ -258,6 +314,8 @@ pub struct DatabaseManager {
     registry: Mutex<Registry>,
     diagnostics: Arc<Diagnostics>,
     lifecycle: Arc<Lifecycle>,
+    #[cfg(feature = "database-custom")]
+    drivers: custom::Registry,
     refresh: OnceLock<Refresh>,
 }
 
@@ -274,6 +332,8 @@ impl DatabaseManager {
             base_path: base_path.into(),
             diagnostics: Arc::default(),
             lifecycle: Arc::default(),
+            #[cfg(feature = "database-custom")]
+            drivers: custom::Registry::default(),
             refresh: OnceLock::new(),
             registry: Mutex::new(Registry {
                 default: config.default.clone(),
@@ -385,7 +445,11 @@ impl DatabaseManager {
     fn entry(&self, name: &str) -> Result<Arc<Entry>> {
         let registry = self.registry.lock().unwrap_or_else(PoisonError::into_inner);
         match registry.connections.get(name) {
-            Some(Registered::Ready(entry)) => Ok(Arc::clone(entry)),
+            Some(Registered::Ready(entry)) => {
+                #[cfg(feature = "database-custom")]
+                entry.drivers.validate(entry.driver)?;
+                Ok(Arc::clone(entry))
+            }
             Some(Registered::Unsupported { .. }) => Err(crate::error::fail(format!(
                 "database connection `{name}` uses an unsupported or disabled driver"
             ))),
@@ -407,6 +471,8 @@ impl DatabaseManager {
                 "database connection `on-demand` uses an unsupported or disabled driver",
             ));
         };
+        #[cfg(feature = "database-custom")]
+        self.drivers.validate(driver)?;
         Ok(Connection::new(Entry::new(
             None,
             "on-demand".into(),

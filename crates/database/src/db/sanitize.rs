@@ -7,6 +7,11 @@ use super::Driver;
 /// written. Returns `None` when the text can't be parsed, such as with an unterminated quote, so
 /// the span leaves the text out rather than export a literal.
 pub(super) fn sanitize(sql: &str, driver: Driver) -> Option<String> {
+    // We cannot safely identify literals in a package's SQL dialect.
+    #[cfg(feature = "database-custom")]
+    if matches!(driver, Driver::Custom(_)) {
+        return None;
+    }
     let mysql = matches!(driver, Driver::MySql | Driver::MariaDb);
     let bytes = sql.as_bytes();
     let mut out = String::with_capacity(sql.len());

@@ -150,9 +150,15 @@ impl Table {
 
     async fn reserve(&self, connection: &Connection, queue: &str) -> Result<Option<Reserved>> {
         let now = system_timestamp();
-        match connection.driver() {
-            DatabaseDriver::Postgres | DatabaseDriver::Sqlite => self.reserve_returning(queue, now).await,
-            DatabaseDriver::MySql | DatabaseDriver::MariaDb => self.reserve_locked(connection, queue, now).await,
+        let driver = connection.driver();
+        if matches!(driver, DatabaseDriver::Postgres | DatabaseDriver::Sqlite) {
+            self.reserve_returning(queue, now).await
+        } else if matches!(driver, DatabaseDriver::MySql | DatabaseDriver::MariaDb) {
+            self.reserve_locked(connection, queue, now).await
+        } else {
+            Err(crate::error::fail(format!(
+                "database driver `{driver}` does not support reserving queue jobs"
+            )))
         }
     }
 

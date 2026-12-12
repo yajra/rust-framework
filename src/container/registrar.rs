@@ -70,6 +70,8 @@ pub struct Registrar {
     pub(crate) features: crate::feature::Drivers,
     pub(crate) cache: crate::cache::Drivers,
     pub(crate) mail: crate::mail::Drivers,
+    #[cfg(feature = "database-custom")]
+    pub(crate) database: crate::db::custom::Drivers,
     pub(crate) queue: crate::queue::Drivers,
     pub(crate) workflow: crate::workflow::Drivers,
     pub(crate) social: crate::auth::social::Drivers,
@@ -107,6 +109,8 @@ impl Registrar {
             features: crate::feature::Drivers::default(),
             cache: crate::cache::Drivers::default(),
             mail: crate::mail::Drivers::default(),
+            #[cfg(feature = "database-custom")]
+            database: crate::db::custom::Drivers::default(),
             queue: crate::queue::Drivers::default(),
             workflow: crate::workflow::Drivers::default(),
             social: crate::auth::social::Drivers::default(),
@@ -370,6 +374,13 @@ impl Registrar {
     /// ```
     pub const fn social(&mut self) -> &mut crate::auth::social::Drivers {
         &mut self.social
+    }
+
+    /// Returns the SQL drivers registered by packages. Laravel opens their connections
+    /// through the database pool on first use.
+    #[cfg(feature = "database-custom")]
+    pub const fn database(&mut self) -> &mut crate::db::custom::Drivers {
+        &mut self.database
     }
 
     /// Returns the queue drivers, to register a named driver. The driver's factory creates the

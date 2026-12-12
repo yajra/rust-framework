@@ -37,6 +37,9 @@ mod commands;
 mod provider;
 mod seed;
 
+#[cfg(feature = "database-custom")]
+#[doc(inline)]
+pub use laravel_database::db::custom;
 pub(crate) use laravel_database::db::*;
 #[doc(hidden)]
 pub use laravel_database::db::{

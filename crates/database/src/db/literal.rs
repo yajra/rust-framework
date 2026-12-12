@@ -91,6 +91,8 @@ impl Connection {
 
 /// Escape a primitive as SQL for `driver`, where SQL can't take a parameter, such as in DDL.
 pub(crate) fn escape(driver: Driver, literal: Literal<'_>) -> Result<SqlStr> {
+    use super::Dialect as Driver;
+    let driver = Driver::try_from(driver)?;
     let sql = match literal {
         Literal::Null => "NULL".into(),
         Literal::Boolean(value) => match driver {

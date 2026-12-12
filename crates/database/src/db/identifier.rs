@@ -74,6 +74,8 @@ pub(crate) fn push_quoted(sql: &mut String, driver: Driver, name: &str) {
     let quote = match driver {
         Driver::MySql | Driver::MariaDb | Driver::Sqlite => '`',
         Driver::Postgres => '"',
+        #[cfg(feature = "database-custom")]
+        Driver::Custom(_) => '"',
     };
     sql.push(quote);
     for c in name.chars() {

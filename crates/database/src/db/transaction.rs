@@ -437,9 +437,52 @@ impl SharedState {
     }
 }
 
-/// Formats the SQL that rolls back and releases an internal savepoint at `depth`.
-pub(super) fn rollback_savepoint_sql(depth: usize) -> String {
-    format!("ROLLBACK TO SAVEPOINT laravel_savepoint_{depth}; RELEASE SAVEPOINT laravel_savepoint_{depth}")
+/// An operation on a transaction. Savepoint levels are one-based, relative to the
+/// root transaction. A rollback to a savepoint also ends that savepoint.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum TransactionCommand {
+    /// Begin a root transaction.
+    Begin,
+    /// Commit the root transaction.
+    Commit,
+    /// Roll back the root transaction.
+    Rollback,
+    /// Begin a nested transaction.
+    Savepoint(usize),
+    /// Commit a nested transaction.
+    Release(usize),
+    /// Roll back a nested transaction.
+    RollbackTo(usize),
+}
+
+impl TransactionCommand {
+    fn sql(self) -> String {
+        match self {
+            Self::Begin => "BEGIN".into(),
+            Self::Commit => "COMMIT".into(),
+            Self::Rollback => "ROLLBACK".into(),
+            Self::Savepoint(depth) => format!("SAVEPOINT laravel_savepoint_{depth}"),
+            Self::Release(depth) => format!("RELEASE SAVEPOINT laravel_savepoint_{depth}"),
+            Self::RollbackTo(depth) => format!("ROLLBACK TO SAVEPOINT laravel_savepoint_{depth}"),
+        }
+    }
+
+    pub(super) async fn run(self, connection: &mut DriverConn) -> std::result::Result<(), DatabaseError> {
+        match connection {
+            #[cfg(feature = "database-custom")]
+            DriverConn::Custom(session) => session.transaction(self).await,
+            #[cfg(feature = "database-builtin")]
+            _ => {
+                let mut sql = self.sql();
+                if let Self::RollbackTo(depth) = self {
+                    use std::fmt::Write as _;
+                    let _ = write!(sql, "; RELEASE SAVEPOINT laravel_savepoint_{depth}");
+                }
+                connection.execute_simple(&sql).await.map(|_| ())
+            }
+        }
+    }
 }
 
 /// Share a pooled connection for a new root transaction.
@@ -600,9 +643,10 @@ impl Locked {
         let Some(depth) = self.physical.pending_rollback_to.take() else {
             return Ok(());
         };
-        let sql = rollback_savepoint_sql(depth);
         self.physical.state = State::Uncertain(Uncertainty::Lifecycle);
-        let result = self.physical.connection.execute_simple(&sql).await;
+        let result = TransactionCommand::RollbackTo(depth)
+            .run(&mut self.physical.connection)
+            .await;
         match result {
             Ok(_) => {
                 self.physical.state = State::Usable;
@@ -665,8 +709,9 @@ impl Locked {
         if command != Lifecycle::Rollback {
             self.flush_pending_rollback().await?;
         } else if let Some(pending) = self.physical.pending_rollback_to.take() {
-            let sql = rollback_savepoint_sql(pending);
-            let _ = self.physical.connection.execute_simple(&sql).await;
+            let _ = TransactionCommand::RollbackTo(pending)
+                .run(&mut self.physical.connection)
+                .await;
         }
 
         self.physical.state = State::Uncertain(Uncertainty::Lifecycle);
@@ -674,42 +719,20 @@ impl Locked {
         let base = self.physical.connection.base_tx_depth();
         let depth = self.physical.depth;
 
-        let (exec_sql, display_sql): (String, String) = match command {
-            Lifecycle::Begin => {
-                let total = base + depth;
-                if total == 0 {
-                    ("BEGIN".into(), "BEGIN".into())
-                } else {
-                    let s = format!("SAVEPOINT laravel_savepoint_{total}");
-                    (s.clone(), s)
-                }
-            }
-            Lifecycle::Commit => {
-                let total = base + depth - 1;
-                if total == 0 {
-                    ("COMMIT".into(), "COMMIT".into())
-                } else {
-                    let s = format!("RELEASE SAVEPOINT laravel_savepoint_{total}");
-                    (s.clone(), s)
-                }
-            }
-            Lifecycle::Rollback => {
-                let total = base + depth - 1;
-                if total == 0 {
-                    ("ROLLBACK".into(), "ROLLBACK".into())
-                } else {
-                    let display = format!("ROLLBACK TO SAVEPOINT laravel_savepoint_{total}");
-                    (rollback_savepoint_sql(total), display)
-                }
-            }
+        let operation = match (command, base + depth) {
+            (Lifecycle::Begin, 0) => TransactionCommand::Begin,
+            (Lifecycle::Begin, level) => TransactionCommand::Savepoint(level),
+            (Lifecycle::Commit, 1) => TransactionCommand::Commit,
+            (Lifecycle::Commit, level) => TransactionCommand::Release(level - 1),
+            (Lifecycle::Rollback, 1) => TransactionCommand::Rollback,
+            (Lifecycle::Rollback, level) => TransactionCommand::RollbackTo(level - 1),
         };
-
+        let display_sql = operation.sql();
         let span = super::query::span(driver, &display_sql);
         let connection: &mut DriverConn = &mut self.physical.connection;
         let started = std::time::Instant::now();
-        let result = tracing::Instrument::instrument(connection.execute_simple(&exec_sql), span.clone())
+        let result = tracing::Instrument::instrument(operation.run(connection), span.clone())
             .await
-            .map(|_| ())
             .map_err(Error::from);
         let elapsed = started.elapsed();
 
@@ -898,6 +921,8 @@ async fn fk_enabled(conn: &mut DriverConn, driver: Driver) -> Result<bool> {
         Driver::Sqlite => "PRAGMA foreign_keys",
         Driver::MySql | Driver::MariaDb => "SELECT CAST(@@foreign_key_checks AS SIGNED)",
         Driver::Postgres => return Ok(false),
+        #[cfg(feature = "database-custom")]
+        Driver::Custom(_) => return Err(crate::error::fail("package drivers do not support foreign key checks")),
     };
     let row = conn
         .query_one(sql, &[], 6, false, false)
@@ -915,6 +940,8 @@ async fn fk_set(conn: &mut DriverConn, driver: Driver, enabled: bool) -> Result<
         (Driver::MySql | Driver::MariaDb, true) => "SET foreign_key_checks = 1",
         (Driver::MySql | Driver::MariaDb, false) => "SET foreign_key_checks = 0",
         (Driver::Postgres, _) => return Ok(()),
+        #[cfg(feature = "database-custom")]
+        (Driver::Custom(_), _) => return Err(crate::error::fail("package drivers do not support foreign key checks")),
     };
     conn.execute_simple(sql).await?;
     Ok(())

@@ -19,7 +19,9 @@
 //! [`ApplicationBuilder::refresh_database`]: crate::foundation::ApplicationBuilder::refresh_database
 
 use std::collections::BTreeSet;
-use std::fs::{File, OpenOptions, TryLockError};
+use std::fs::File;
+#[cfg(feature = "database-builtin")]
+use std::fs::{OpenOptions, TryLockError};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use super::database::drop_all;
@@ -33,7 +35,9 @@ use crate::config::database::PostgresOptions;
 use crate::config::database::Source;
 #[cfg(feature = "database-sqlite")]
 use crate::config::database::SqliteOptions;
-use crate::db::driver::{DatabaseError, DriverOptions};
+use crate::db::driver::DatabaseError;
+#[cfg(feature = "database-builtin")]
+use crate::db::driver::DriverOptions;
 use crate::db::pools::Mode;
 use crate::db::seeders::{self, __Seeder};
 use crate::db::{Connection, DatabaseManager, Entry};
@@ -307,6 +311,16 @@ impl Drop for Slot {
     }
 }
 
+#[cfg(not(feature = "database-builtin"))]
+impl Slot {
+    fn lease(_: &Entry, _: bool, _: Option<&str>) -> Result<Option<Self>> {
+        Err(crate::error::fail(
+            "package drivers do not support refreshing test databases",
+        ))
+    }
+}
+
+#[cfg(feature = "database-builtin")]
 impl Slot {
     /// Take the lowest-numbered slot no other test holds, which may be one that doesn't exist yet.
     /// A crate's unit tests, and each `seed_once` seeder, have slots of their own, so tests built or
@@ -344,6 +358,7 @@ impl Slot {
 }
 
 /// The database a connection's slots are numbered copies of.
+#[cfg(feature = "database-builtin")]
 enum Database {
     #[cfg(feature = "database-postgres")]
     Postgres(PostgresOptions, String),
@@ -353,6 +368,7 @@ enum Database {
     Sqlite(SqliteOptions, std::path::PathBuf),
 }
 
+#[cfg(feature = "database-builtin")]
 impl Database {
     /// The connection's source, not its writer: a write endpoint, such as `DB_WRITE_URL`, doesn't
     /// move tests to another server.
@@ -366,6 +382,10 @@ impl Database {
             ))
         };
         match DriverOptions::resolve(source, &entry.base_path, None)? {
+            #[cfg(feature = "database-custom")]
+            DriverOptions::Custom(_) => Err(crate::error::fail(
+                "package drivers do not support refreshing test databases",
+            )),
             #[cfg(feature = "database-postgres")]
             DriverOptions::Postgres(options) => {
                 let name = options.database.clone().ok_or_else(unnamed)?;
@@ -462,6 +482,7 @@ impl Database {
 }
 
 /// Whether the connection is to an in-memory SQLite database, which each pool has its own of.
+#[cfg(feature = "database-builtin")]
 fn is_in_memory(entry: &Entry) -> bool {
     #[cfg(feature = "database-sqlite")]
     if let Ok(DriverOptions::Sqlite(options)) = DriverOptions::resolve(&entry.config.source, &entry.base_path, None) {

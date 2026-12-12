@@ -12,7 +12,7 @@ use super::expr::{
 use super::{Direction, JoinKind, Lock, Select, Strength, Wait};
 use crate::Result;
 use crate::db::identifier::push_quoted;
-use crate::db::{Driver, Value};
+use crate::db::{Dialect as Driver, Value};
 
 /// The SQL text of a query and its bindings in placeholder order, which
 /// [`Builder::to_sql`](crate::db::Builder::to_sql) returns.
@@ -83,10 +83,10 @@ pub(crate) enum Conflict<'a> {
     Update { unique_by: &'a [Expr], updates: &'a Values },
 }
 
-pub(crate) fn compile(driver: Driver, statement: Statement<'_>) -> Result<Sql> {
+pub(crate) fn compile(driver: crate::db::Driver, statement: Statement<'_>) -> Result<Sql> {
     let mut bindings = Vec::new();
     let mut compiler = Compiler {
-        driver,
+        driver: driver.try_into()?,
         sql: String::new(),
         parameters: &mut bindings,
     };
@@ -341,7 +341,7 @@ impl Compiler<'_> {
     fn source(&mut self, source: &Source) -> Result<()> {
         match &source.0 {
             SourceKind::Table { name, alias } => {
-                self.sql.push_str(&name.quoted(self.driver));
+                self.sql.push_str(&name.quoted(self.driver.into()));
                 if let Some(alias) = alias {
                     self.sql.push_str(" as ");
                     self.identifier(alias);
@@ -1348,7 +1348,7 @@ impl Compiler<'_> {
                 self.sql.push_str(" returning ");
                 self.identifier(column);
             }
-            Returning::Row(columns) if self.driver.returns_inserted_rows() => {
+            Returning::Row(columns) if crate::db::Driver::from(self.driver).returns_inserted_rows() => {
                 self.returning_columns(columns);
             }
             Returning::Row(_) => return Err(crate::error::fail("MySQL can't return an inserted row")),
@@ -1458,7 +1458,7 @@ impl Compiler<'_> {
                 "`{statement}` needs a table, not a subquery, a union, or raw SQL"
             )));
         };
-        self.sql.push_str(&name.quoted(self.driver));
+        self.sql.push_str(&name.quoted(self.driver.into()));
         if let Some(table_alias) = table_alias.as_ref().filter(|_| alias) {
             self.sql.push_str(" as ");
             self.identifier(table_alias);
@@ -1504,7 +1504,7 @@ impl Compiler<'_> {
     }
 
     fn identifier(&mut self, name: &str) {
-        push_quoted(&mut self.sql, self.driver, name);
+        push_quoted(&mut self.sql, self.driver.into(), name);
     }
 
     fn separator(&mut self, index: usize, separator: &str) {

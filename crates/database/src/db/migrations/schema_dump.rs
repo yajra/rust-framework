@@ -3,11 +3,14 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+#[cfg(feature = "database-builtin")]
 use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
+#[cfg(feature = "database-builtin")]
 use std::process::Stdio;
 
+#[cfg(feature = "database-builtin")]
 use tokio::io::AsyncWriteExt as _;
 
 use crate::Result;
@@ -19,10 +22,13 @@ use crate::config::database::PostgresOptions;
 use crate::config::database::SslMode;
 #[cfg(feature = "database-sqlite")]
 use crate::db::AssertSqlSafe;
+use crate::db::Connection;
+#[cfg(feature = "database-builtin")]
+use crate::db::Driver;
 #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
 use crate::db::driver::DatabaseError;
+#[cfg(feature = "database-builtin")]
 use crate::db::driver::DriverOptions;
-use crate::db::{Connection, Driver};
 
 /// The schema dumps compiled into the application, one per connection, built by
 /// [`schema!`](crate::db::schema!).
@@ -131,6 +137,18 @@ impl SchemaFile {
     }
 }
 
+/// Package drivers have no built-in schema dump command.
+#[cfg(not(feature = "database-builtin"))]
+pub async fn dump(_: &Connection, _: &Path, _: bool) -> Result<()> {
+    Err(crate::error::fail("package drivers do not support dumping schemas"))
+}
+
+/// Package drivers have no built-in schema loader.
+#[cfg(not(feature = "database-builtin"))]
+pub async fn load(_: &Connection, _: &SchemaFile) -> Result<()> {
+    Err(crate::error::fail("package drivers do not support loading schemas"))
+}
+
 /// Write the connection's schema to `path`, followed by the `migrations` table's rows unless
 /// `migration_data` is false or there's no such table.
 ///
@@ -138,6 +156,7 @@ impl SchemaFile {
 ///
 /// Returns an error when the database's client isn't installed or fails, or the file can't be
 /// written.
+#[cfg(feature = "database-builtin")]
 pub async fn dump(connection: &Connection, path: &Path, migration_data: bool) -> Result<()> {
     let migration_data = migration_data && connection.schema().has_table("migrations").await?;
     let dumped = match connection.driver() {
@@ -192,6 +211,8 @@ pub async fn dump(connection: &Connection, path: &Path, migration_data: bool) ->
         }
         #[cfg(feature = "database-sqlite")]
         Driver::Sqlite => dump_sqlite(connection, migration_data).await?,
+        #[cfg(feature = "database-custom")]
+        Driver::Custom(_) => return Err(crate::error::fail("package drivers do not support schema dumps")),
         #[cfg_attr(
             all(
                 feature = "database-postgres",
@@ -261,6 +282,7 @@ async fn dump_sqlite(connection: &Connection, migration_data: bool) -> Result<Ve
 ///
 /// Returns an error when the database's client isn't installed or fails, or a statement in the
 /// dump fails.
+#[cfg(feature = "database-builtin")]
 pub async fn load(connection: &Connection, dump: &SchemaFile) -> Result<()> {
     match connection.driver() {
         #[cfg(feature = "database-postgres")]
@@ -295,6 +317,8 @@ pub async fn load(connection: &Connection, dump: &SchemaFile) -> Result<()> {
                 client.run("sqlite3", &[], Some(dump.contents())).await?;
             }
         }
+        #[cfg(feature = "database-custom")]
+        Driver::Custom(_) => return Err(crate::error::fail("package drivers do not support schema dumps")),
         #[cfg_attr(
             all(
                 feature = "database-postgres",
@@ -340,6 +364,7 @@ async fn writer_options(connection: &Connection) -> Result<DriverOptions> {
 
 /// How to run the database's command-line clients against the connection's writer: the
 /// arguments that connect, which come before a command's own, and the environment.
+#[cfg(feature = "database-builtin")]
 struct Client {
     /// Arguments before the command's own, such as `--host=127.0.0.1`.
     connect: Vec<OsString>,
@@ -356,6 +381,7 @@ struct Client {
     in_memory: bool,
 }
 
+#[cfg(feature = "database-builtin")]
 impl Client {
     fn new(connect: Vec<OsString>, env: Vec<(&'static str, OsString)>) -> Self {
         Self {
@@ -580,12 +606,14 @@ impl Client {
     }
 }
 
+#[cfg(feature = "database-builtin")]
 enum Failure {
     /// The client ran and failed, with what it wrote to standard error.
     Rejected(String),
     Error(crate::Error),
 }
 
+#[cfg(feature = "database-builtin")]
 fn failed(program: &str, stderr: &str) -> crate::Error {
     crate::error::fail(format!("`{program}` failed: {stderr}"))
 }
@@ -630,6 +658,7 @@ fn ssl_ca(options: &MySqlOptions) -> Option<&Path> {
 }
 
 /// The client a program belongs to, and a package that installs it.
+#[cfg(feature = "database-builtin")]
 fn package(program: &str) -> (&'static str, &'static str) {
     match program {
         "pg_dump" | "psql" | "pg_restore" => ("PostgreSQL's client", "postgresql-client"),

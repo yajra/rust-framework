@@ -28,6 +28,8 @@ pub(crate) enum DriverOptions {
     MySql { options: MySqlOptions, mariadb: bool },
     #[cfg(feature = "database-sqlite")]
     Sqlite(SqliteOptions),
+    #[cfg(feature = "database-custom")]
+    Custom(crate::db::custom::Connector),
 }
 
 impl DriverOptions {
@@ -42,6 +44,8 @@ impl DriverOptions {
             Source::MariaDb(_) => Some(Driver::MariaDb),
             #[cfg(feature = "database-sqlite")]
             Source::Sqlite(_) => Some(Driver::Sqlite),
+            #[cfg(feature = "database-custom")]
+            Source::Custom { driver, .. } => Some(Driver::Custom(driver)),
             Source::Url(url) => match url.split_once(':').map(|(scheme, _)| scheme) {
                 #[cfg(feature = "database-postgres")]
                 Some("postgres" | "postgresql") => Some(Driver::Postgres),
@@ -58,7 +62,7 @@ impl DriverOptions {
     }
 
     pub(crate) fn resolve(source: &Source, base_path: &Path, host: Option<&str>) -> Result<Self> {
-        let _ = base_path;
+        let _ = (base_path, host);
         let Some(driver) = Self::detect_driver(source) else {
             return Err(crate::error::fail(
                 "database connection uses an unsupported or disabled driver",
@@ -111,6 +115,10 @@ impl DriverOptions {
                 }
                 Ok(Self::Sqlite(options))
             }
+            #[cfg(feature = "database-custom")]
+            Driver::Custom(name) => Err(crate::error::fail(format!(
+                "database driver `{name}` requires a registered connection"
+            ))),
             #[cfg(not(all(
                 feature = "database-postgres",
                 feature = "database-mysql",
@@ -130,11 +138,17 @@ impl DriverOptions {
             Self::MySql { mariadb: false, .. } => Driver::MySql,
             #[cfg(feature = "database-sqlite")]
             Self::Sqlite(_) => Driver::Sqlite,
+            #[cfg(feature = "database-custom")]
+            Self::Custom(connector) => Driver::Custom(connector.name),
         }
     }
 
     /// Returns whether two sources target the same underlying driver engine (MySQL and MariaDB share one).
-    pub(crate) const fn same_backend(a: Driver, b: Driver) -> bool {
+    pub(crate) fn same_backend(a: Driver, b: Driver) -> bool {
+        #[cfg(feature = "database-custom")]
+        if let (Driver::Custom(a), Driver::Custom(b)) = (a, b) {
+            return a.eq_ignore_ascii_case(b);
+        }
         matches!(
             (a, b),
             (Driver::Postgres, Driver::Postgres)
@@ -174,6 +188,8 @@ impl DriverOptions {
             )),
             #[cfg(feature = "database-sqlite")]
             Self::Sqlite(_) => None,
+            #[cfg(feature = "database-custom")]
+            Self::Custom(_) => None,
         }
     }
 
@@ -192,6 +208,8 @@ impl DriverOptions {
             }),
             #[cfg(feature = "database-sqlite")]
             Self::Sqlite(_) => None,
+            #[cfg(feature = "database-custom")]
+            Self::Custom(_) => None,
         }
     }
 }

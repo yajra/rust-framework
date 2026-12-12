@@ -17,6 +17,7 @@ use crate::{Error, Result};
 use super::Entry;
 use super::driver::{DatabaseError, DriverConn, DriverOptions};
 use super::routing::RoutingState;
+use super::transaction::TransactionCommand;
 
 /// How long a pooled connection may sit idle before it's pinged on checkout.
 const PING_IDLE_AFTER: Duration = Duration::from_mins(1);
@@ -299,10 +300,13 @@ impl Pool {
             if let Some(depth) = entry.pending_rollback_to {
                 if depth == 0 {
                     // Roll back in place so closing doesn't destroy a private in-memory SQLite database.
-                    let _ = entry.conn.execute_simple("ROLLBACK").await;
+                    let _ = TransactionCommand::Rollback.run(&mut entry.conn).await;
                 } else {
-                    let sql = super::transaction::rollback_savepoint_sql(depth);
-                    if entry.conn.execute_simple(&sql).await.is_err() {
+                    if TransactionCommand::RollbackTo(depth)
+                        .run(&mut entry.conn)
+                        .await
+                        .is_err()
+                    {
                         self.close_in_background(entry.conn);
                         if self.test_pinned {
                             return Err(DatabaseError::Protocol(
@@ -349,7 +353,7 @@ impl Pool {
                 conn.execute_simple(statement.as_str()).await?;
             }
             if self.test_pinned {
-                conn.execute_simple("BEGIN").await?;
+                TransactionCommand::Begin.run(&mut conn).await?;
             }
             if self.pg_checkout_savepoint {
                 conn.execute_simple(CHECKOUT_SAVEPOINT).await?;
@@ -858,7 +862,11 @@ fn lazy_pools(entry: &Entry, endpoint: Option<&Endpoint>, mode: &Mode) -> Result
     targets
         .into_iter()
         .map(|(source, host)| {
-            let options = DriverOptions::resolve(&source, &entry.base_path, host)?;
+            let options = match expected {
+                #[cfg(feature = "database-custom")]
+                Driver::Custom(_) => DriverOptions::Custom(entry.drivers.connector(entry)?),
+                _ => DriverOptions::resolve(&source, &entry.base_path, host)?,
+            };
             if !DriverOptions::same_backend(options.driver(), expected) {
                 return Err(crate::error::fail(format!(
                     "database endpoint for `{}` doesn't use {}",
